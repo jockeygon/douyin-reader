@@ -125,8 +125,27 @@ def ensure_uifid(cookie_jar):
 def signed_get(endpoint, extra, cookie_jar, timeout=25):
     """带 x-secsdk-web-signature 的 GET。"""
     uifid, cookies = ensure_uifid(cookie_jar)
+    retry_delays = (5, 15, 30)
+    for attempt, delay in enumerate(retry_delays, 1):
+        if uifid:
+            break
+        print(
+            f"⚠️  拿不到 uifid cookie,{delay}s 后进行第 {attempt} 次重试",
+            file=sys.stderr,
+        )
+        time.sleep(delay)
+        # 清掉旧的 cookie jar,确保重试时重新向抖音首页获取 cookie
+        if cookie_jar:
+            try:
+                os.remove(cookie_jar)
+            except OSError:
+                pass
+        uifid, cookies = ensure_uifid(cookie_jar)
     if not uifid:
-        raise RuntimeError("拿不到 uifid cookie —— 网络可能不通抖音")
+        raise RuntimeError(
+            "拿不到 uifid cookie —— 网络抖动(重试 3 次仍失败,累计等待 50 秒);"
+            "此时尚未进入签名校验阶段,不能判定为签名可能失效"
+        )
 
     params = {
         "device_platform": "webapp", "aid": "6383", "channel": "channel_pc_web",
