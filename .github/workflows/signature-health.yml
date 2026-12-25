@@ -38,13 +38,45 @@ jobs:
           import json, os, subprocess, sys
 
           vid = os.environ.get("VIDEO_ID", "7722778439535456626")
-          out = subprocess.run(
-              ["python3", "scripts/douyin_reader.py", "--json",
-               f"https://www.douyin.com/video/{vid}"],
-              capture_output=True, text=True, timeout=180,
-          )
+
+          # 网络不可达特征:GitHub runner 访问抖音失败,尚未进入签名校验阶段。
+          # 这类失败是环境问题,不是 SALT 失效的真信号 —— 只告警、不弄红 job。
+          NETWORK_HINTS = ("网络抖动", "uifid cookie")
+          # 真正的签名/解析失效特征。
+          SIGNATURE_HINTS = ("签名", "SALT", "不是 JSON", "aweme_detail", "解析", "x-secsdk")
+
+          def mark_unverified(reason):
+              print(f"::warning::本次因网络不可达未验证(非签名失效): {reason}")
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a") as fh:
+                      fh.write("### 签名健康检查 ⚠️ 本次因网络不可达未验证\n\n")
+                      fh.write(f"- 原因: {reason}\n")
+                      fh.write("- 这不代表签名失效,下次定时任务会自动重测。\n")
+              sys.exit(0)
+
+          def tail(text, n=200):
+              lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+              return lines[-1][:n] if lines else "无 stderr 输出"
+
+          try:
+              out = subprocess.run(
+                  ["python3", "scripts/douyin_reader.py", "--json",
+                   f"https://www.douyin.com/video/{vid}"],
+                  capture_output=True, text=True, timeout=180,
+              )
+          except subprocess.TimeoutExpired:
+              mark_unverified("子进程 180s 超时(网络不可达)")
+
           if out.returncode != 0:
-              print(f"::error::运行失败\n{out.stderr[:800]}")
+              stderr = out.stderr or ""
+              # 先判网络:脚本的网络错误文案里也含"签名"二字(不能判定为签名可能失效)
+              if any(h in stderr for h in NETWORK_HINTS):
+                  mark_unverified(tail(stderr))
+              if any(h in stderr for h in SIGNATURE_HINTS):
+                  print(f"::error::疑似签名/解析失效\n{stderr[:800]}")
+                  sys.exit(1)
+              print(f"::error::运行失败\n{stderr[:800]}")
               sys.exit(1)
 
           try:
