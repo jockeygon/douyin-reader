@@ -17,6 +17,10 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # 定时任务可能与手动触发重叠,加并发锁避免重复跑
+    concurrency:
+      group: signature-health
+      cancel-in-progress: false
 
     steps:
       - uses: actions/checkout@v4
