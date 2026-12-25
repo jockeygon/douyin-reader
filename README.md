@@ -5,6 +5,8 @@
 不需要浏览器、不需要 Playwright、不需要登录态、不需要 Docker、不需要数据库。
 只用 Python 标准库 + curl。
 
+> English version: [README.en.md](README.en.md)
+
 ```bash
 python3 scripts/douyin_reader.py "复制打开抖音，看看XXX的作品... https://v.douyin.com/xxxxxxx/"
 ```
