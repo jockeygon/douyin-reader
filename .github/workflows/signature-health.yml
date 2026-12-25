@@ -1,0 +1,97 @@
+name: 签名健康检查
+
+# 定期验证抖音的 x-secsdk-web-signature 逆向算法是否还有效。
+# 抖音换掉 runtime_bundler bundle 时 SALT 可能失效 —— 这个 job 会第一时间发现。
+on:
+  schedule:
+    # 每 6 小时一次(避开整点拥挤)
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      video_id:
+        description: '要测试的抖音视频 id(留空用默认)'
+        required: false
+        default: '7722778439535456626'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 检查签名算法是否有效
+        env:
+          VIDEO_ID: ${{ github.event.inputs.video_id || '7722778439535456626' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          vid = os.environ.get("VIDEO_ID", "7722778439535456626")
+          out = subprocess.run(
+              ["python3", "scripts/douyin_reader.py", "--json",
+               f"https://www.douyin.com/video/{vid}"],
+              capture_output=True, text=True, timeout=180,
+          )
+          if out.returncode != 0:
+              print(f"::error::运行失败\n{out.stderr[:800]}")
+              sys.exit(1)
+
+          try:
+              data = json.loads(out.stdout)
+          except json.JSONDecodeError as e:
+              print(f"::error::输出不是 JSON(签名可能已失效): {e}\n{out.stdout[:500]}")
+              sys.exit(1)
+
+          required = ["id", "title", "author", "duration_ms", "stats"]
+          missing = [k for k in required if k not in data]
+          if missing:
+              print(f"::error::缺少字段 {missing}")
+              sys.exit(1)
+          if not data.get("title"):
+              print("::error::标题为空 —— 签名或解析可能已失效")
+              sys.exit(1)
+
+          chapters = data.get("chapters") or []
+          abstract = data.get("abstract") or ""
+          print("✅ 签名有效")
+          print(f"   标题: {data['title'][:50]}")
+          print(f"   作者: {data['author']}")
+          print(f"   时长: {(data.get('duration_ms') or 0)/1000:.1f} 秒")
+          print(f"   章节要点: {len(chapters)} 段")
+          print(f"   摘要: {'有' if abstract else '无'}")
+
+          if not chapters and not abstract:
+              print("::warning::章节要点和摘要都为空 —— 可能是抖音改了字段名,建议检查")
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write(f"### 签名健康检查 ✅\n\n")
+                  fh.write(f"- 标题: {data['title'][:60]}\n")
+                  fh.write(f"- 作者: {data['author']}\n")
+                  fh.write(f"- 章节要点: {len(chapters)} 段\n")
+                  fh.write(f"- 摘要: {'有' if abstract else '无'}\n")
+          PY
+
+      - name: 记录排查指引
+        if: always()
+        run: |
+          {
+            echo ""
+            echo "---"
+            echo "SALT = \`A96D855A08C0A9707F8BEF0D9A527E4E\`"
+            echo ""
+            echo "算法来源:字节 \`@byted/secsdk-strategy\` v1.0.40 的 \`runtime_bundler_34.js\`"
+            echo ""
+            echo "如果这个 job 变红,说明抖音可能换了 bundle。重新逆向步骤:"
+            echo "1. 打开 <https://www.douyin.com/>,DevTools 抓 \`/aweme/v1/web/aweme/detail/\` 的完整 query"
+            echo "2. 对照 \`x-secsdk-web-signature\` 的 md5 输入,找出新的 salt"
+            echo "3. 更新 \`scripts/douyin_reader.py\` 里的 \`SALT\` 常量"
+          } >> "$GITHUB_STEP_SUMMARY"
